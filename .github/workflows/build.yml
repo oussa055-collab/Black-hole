@@ -1,0 +1,38 @@
+name: Build APK from ZIP
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip
+        run: |
+          unzip -q BlackHoleSim.zip -d src
+          P=$(dirname "$(find src -name pubspec.yaml | head -n 1)")
+          echo "PROJ=$P" >> $GITHUB_ENV
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Build
+        run: |
+          cd "$PROJ"
+          cp -r lib /tmp/lib_bak
+          flutter create --platforms=android --project-name black_hole_sim --org com.blackhole .
+          rm -rf lib && cp -r /tmp/lib_bak lib
+          flutter pub get
+          flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blackhole-apk
+          path: ${{ env.PROJ }}/build/app/outputs/flutter-apk/app-release.apk
