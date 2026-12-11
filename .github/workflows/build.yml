@@ -23,14 +23,79 @@ jobs:
         with:
           channel: stable
 
-      - name: Build
+      - name: Créer le projet Android
         run: |
           cd "$PROJ"
           cp -r lib /tmp/lib_bak
           flutter create --platforms=android --project-name black_hole_sim --org com.blackhole .
           rm -rf lib && cp -r /tmp/lib_bak lib
+
+      - name: Icône depuis app_icon.png
+        run: |
+          set -e
+          cd "$PROJ"
+          SRC="$GITHUB_WORKSPACE/app_icon.png"
+          if [ ! -f "$SRC" ]; then SRC="$PWD/icons/source/icon_1254.png"; fi
+          if [ ! -f "$SRC" ]; then
+            echo "ERREUR: app_icon.png introuvable à la racine du dépôt"
+            exit 1
+          fi
+          echo "Image utilisée: $SRC"
+          command -v convert >/dev/null 2>&1 || sudo apt-get install -y -qq imagemagick
+          RES=android/app/src/main/res
+          mkdir -p $RES
+          rm -rf $RES/mipmap-anydpi* $RES/drawable-anydpi*
+          find $RES -name 'ic_launcher*' -delete
+          for e in "mdpi 48 108" "hdpi 72 162" "xhdpi 96 216" "xxhdpi 144 324" "xxxhdpi 192 432"; do
+            set -- $e
+            D=$RES/mipmap-$1
+            mkdir -p $D
+            convert "$SRC" -filter Lanczos -resize ${2}x${2} $D/ic_launcher.png
+            INNER=$(( $3 * 2 / 3 ))
+            convert "$SRC" -filter Lanczos -resize ${INNER}x${INNER} -background none -gravity center -extent ${3}x${3} $D/blackhole_icon_fg.png
+          done
+          mkdir -p $RES/mipmap-anydpi-v26 $RES/values
+          cat > $RES/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/blackhole_icon_bg"/>
+              <foreground android:drawable="@mipmap/blackhole_icon_fg"/>
+          </adaptive-icon>
+          EOF
+          cat > $RES/values/blackhole_icon_bg.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="blackhole_icon_bg">#06061F</color>
+          </resources>
+          EOF
+          echo "--- icon files ---"
+          find $RES -name 'ic_launcher*' -o -name 'blackhole_icon*' | sort
+          grep -n "android:icon" android/app/src/main/AndroidManifest.xml
+
+      - name: Clé de signature fixe
+        run: |
+          KS=""
+          if [ -f "$GITHUB_WORKSPACE/debug.keystore" ]; then KS="$GITHUB_WORKSPACE/debug.keystore"; fi
+          if [ -z "$KS" ] && [ -f "$PROJ/signing/debug.keystore" ]; then KS="$PROJ/signing/debug.keystore"; fi
+          if [ -n "$KS" ]; then
+            mkdir -p ~/.android
+            cp "$KS" ~/.android/debug.keystore
+            echo "Clé fixe utilisée: $KS"
+          else
+            echo "ATTENTION: debug.keystore absent, la mise à jour par-dessus demandera de désinstaller"
+          fi
+
+      - name: Build
+        run: |
+          cd "$PROJ"
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
+
+      - name: Vérifier l'icône dans l'APK
+        run: |
+          cd "$PROJ"
+          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | tail -1)
+          $AAPT dump badging build/app/outputs/flutter-apk/app-release.apk | grep -E "^application:|application-icon|versionCode" || true
 
       - uses: actions/upload-artifact@v4
         with:
